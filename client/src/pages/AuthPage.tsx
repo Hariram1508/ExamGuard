@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { BookOpenCheck, ShieldCheck } from "lucide-react";
-import api from "../api";
+import api, { API_URL } from "../api";
 import { useAuth } from "../context/AuthContext";
 
 export function AuthPage({ mode }: { mode: "login" | "register" }) {
@@ -53,7 +53,7 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
     } catch (err: any) {
       setError(
         err.response?.data?.message ||
-          "Cannot reach the server (http://localhost:5000). Make sure the backend is running."
+          `Cannot reach the server (${API_URL}). Check that the backend is running and CORS allows this site.`
       );
     } finally {
       setBusy(false);
