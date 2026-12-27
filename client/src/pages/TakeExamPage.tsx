@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import type { Socket } from "socket.io-client";
 import {
   AlertTriangle,
+  Camera,
+  CameraOff,
   ChevronLeft,
   ChevronRight,
   Clock3,
   Flag,
   Maximize2,
+  Save,
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
 import api from "../api";
+import { createExamSocket } from "../socket";
 
 interface PreparedOption {
   text: string;
@@ -34,6 +39,7 @@ interface ActiveExam {
   passPercentage: number;
   negativeMarking: number;
   requireFullscreen: boolean;
+  requireWebcam: boolean;
   maxViolations: number;
   questions: PreparedQuestion[];
 }
@@ -50,12 +56,18 @@ export function TakeExamPage() {
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [flagged, setFlagged] = useState<Record<string, boolean>>({});
   const [currentIdx, setCurrentIdx] = useState(0);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
 
   const [violationCount, setViolationCount] = useState(0);
   const [trustScore, setTrustScore] = useState(100);
   const [warningToast, setWarningToast] = useState("");
+  const [proctorAlert, setProctorAlert] = useState("");
   const [isFullscreen, setIsFullscreen] = useState(true);
   const [showConfirm, setShowConfirm] = useState(false);
+
+  const [webcamActive, setWebcamActive] = useState(false);
+  const [webcamError, setWebcamError] = useState("");
+  const [snapshotCount, setSnapshotCount] = useState(0);
 
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -63,10 +75,26 @@ export function TakeExamPage() {
   const submittedRef = useRef(false);
   const answersRef = useRef<Record<string, number>>({});
   const lastBlurRef = useRef(0);
+  const socketRef = useRef<Socket | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     answersRef.current = answers;
   }, [answers]);
+
+  // Cleanup camera & socket on unmount
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      if (socketRef.current) {
+        socketRef.current.disconnect();
+      }
+    };
+  }, []);
 
   // Load exam preview before starting
   useEffect(() => {
@@ -76,15 +104,73 @@ export function TakeExamPage() {
       .catch((err) => setError(err.response?.data?.message || "Unable to load exam"));
   }, [id]);
 
+  const stopWebcam = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setWebcamActive(false);
+  };
+
+  const captureSnapshot = useCallback(
+    async (trigger: "exam_start" | "periodic" | "violation") => {
+      const video = videoRef.current;
+      if (!video || !streamRef.current || video.readyState < 2 || submittedRef.current) return;
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 320;
+        canvas.height = 240;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const imageData = canvas.toDataURL("image/jpeg", 0.55);
+        const res = await api.post(`/exams/${id}/snapshots`, { imageData, trigger });
+        if (typeof res.data.count === "number") {
+          setSnapshotCount(res.data.count);
+        }
+      } catch {
+        // Non-blocking snapshot error
+      }
+    },
+    [id]
+  );
+
+  const initWebcam = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setWebcamError("Camera API unavailable in this browser.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: 320, height: 240, facingMode: "user" },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setWebcamActive(true);
+      setWebcamError("");
+      setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+        }
+      }, 50);
+    } catch {
+      setWebcamError("Camera permission denied. Continuing with browser proctoring.");
+    }
+  };
+
   const performSubmit = useCallback(
-    async (reason: "manual" | "timer_expired" | "max_violations") => {
+    async (
+      reason: "manual" | "timer_expired" | "max_violations" | "proctor_forced"
+    ) => {
       if (submittedRef.current) return;
       submittedRef.current = true;
       setSubmitting(true);
+      stopWebcam();
       try {
         if (document.fullscreenElement) {
           document.exitFullscreen().catch(() => {});
         }
+        socketRef.current?.emit("exam:leave", { attemptId });
         const payload = {
           submitReason: reason,
           answers: Object.entries(answersRef.current).map(([questionId, selectedAnswer]) => ({
@@ -108,7 +194,7 @@ export function TakeExamPage() {
         setError(err.response?.data?.message || "Submission failed");
       }
     },
-    [id, navigate]
+    [id, attemptId, navigate]
   );
 
   const logViolation = useCallback(
@@ -125,6 +211,9 @@ export function TakeExamPage() {
       if (!exam || submittedRef.current) return;
       setWarningToast(message);
       setTimeout(() => setWarningToast(""), 4500);
+      if (exam.requireWebcam) {
+        captureSnapshot("violation");
+      }
       try {
         const res = await api.post(`/exams/${id}/violations`, { type, message });
         setViolationCount(res.data.violationCount);
@@ -133,10 +222,10 @@ export function TakeExamPage() {
           performSubmit("max_violations");
         }
       } catch {
-        // Ignore network hiccup during violation logging
+        // Ignore network hiccup
       }
     },
-    [exam, id, performSubmit]
+    [exam, id, captureSnapshot, performSubmit]
   );
 
   const enterFullscreen = async () => {
@@ -144,7 +233,7 @@ export function TakeExamPage() {
       await document.documentElement.requestFullscreen();
       setIsFullscreen(true);
     } catch {
-      // Browser may block fullscreen in certain contexts; continue gracefully
+      // Continue gracefully
     }
   };
 
@@ -153,6 +242,9 @@ export function TakeExamPage() {
     try {
       if (preview?.requireFullscreen) {
         await enterFullscreen();
+      }
+      if (preview?.requireWebcam) {
+        await initWebcam();
       }
       const res = await api.post(`/exams/${id}/start`);
       const activeExam: ActiveExam = res.data.exam;
@@ -163,6 +255,10 @@ export function TakeExamPage() {
       setRemaining(att.remainingSeconds);
       setViolationCount(att.violationCount || 0);
       setTrustScore(att.trustScore ?? 100);
+      if (att.draftAnswers && typeof att.draftAnswers === "object") {
+        setAnswers(att.draftAnswers);
+        answersRef.current = att.draftAnswers;
+      }
     } catch (err: any) {
       if (err.response?.data?.attemptId) {
         navigate(`/results/${err.response.data.attemptId}`, { replace: true });
@@ -171,6 +267,80 @@ export function TakeExamPage() {
       setError(err.response?.data?.message || "Unable to start examination");
     }
   };
+
+  // Connect webcam video element & take periodic snapshots
+  useEffect(() => {
+    if (!exam || !webcamActive) return;
+    if (videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+    }
+    const startSnap = window.setTimeout(() => captureSnapshot("exam_start"), 2500);
+    const interval = window.setInterval(() => captureSnapshot("periodic"), 45000);
+    return () => {
+      clearTimeout(startSnap);
+      clearInterval(interval);
+    };
+  }, [exam, webcamActive, captureSnapshot]);
+
+  // Connect Socket.IO for Live Proctoring
+  useEffect(() => {
+    if (!exam || !attemptId) return;
+    const socket = createExamSocket();
+    socketRef.current = socket;
+
+    socket.on("connect", () => {
+      socket.emit("exam:join", {
+        attemptId,
+        examId: exam._id,
+        examTitle: exam.title,
+        totalQuestions: exam.questions.length,
+        answeredCount: Object.keys(answersRef.current).length,
+        violationCount,
+        trustScore,
+      });
+    });
+
+    socket.on("student:warning", (data: { message: string }) => {
+      setProctorAlert(data.message);
+      setTimeout(() => setProctorAlert(""), 7000);
+    });
+
+    socket.on("student:force-submit", () => {
+      performSubmit("proctor_forced");
+    });
+
+    return () => {
+      socket.emit("exam:leave", { attemptId });
+      socket.disconnect();
+    };
+  }, [exam, attemptId, performSubmit]);
+
+  // Emit live progress when answer or question changes
+  useEffect(() => {
+    if (!exam || !attemptId || !socketRef.current) return;
+    socketRef.current.emit("exam:progress", {
+      attemptId,
+      answeredCount: Object.keys(answers).length,
+      currentQuestion: currentIdx + 1,
+    });
+  }, [exam, attemptId, answers, currentIdx]);
+
+  // Auto-save draft answers to server
+  const scheduleAutoSave = useCallback(
+    (nextAnswers: Record<string, number>) => {
+      setSaveState("saving");
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(async () => {
+        try {
+          await api.patch(`/exams/${id}/save-progress`, { answers: nextAnswers });
+          setSaveState("saved");
+        } catch {
+          setSaveState("idle");
+        }
+      }, 700);
+    },
+    [id]
+  );
 
   // Server-synced countdown with AUTO-SUBMIT
   useEffect(() => {
@@ -187,7 +357,7 @@ export function TakeExamPage() {
     return () => clearInterval(timer);
   }, [exam, expiresAt, performSubmit]);
 
-  // Proctoring event listeners
+  // Browser proctoring event listeners
   useEffect(() => {
     if (!exam) return;
 
@@ -279,7 +449,6 @@ export function TakeExamPage() {
     return <p className="text-sm font-semibold text-slate-500">Loading examination details…</p>;
   }
 
-  // Pre-exam rules & system check gate
   if (!exam) {
     return (
       <div className="mx-auto max-w-2xl rounded-2xl bg-white p-8 shadow-soft">
@@ -318,16 +487,22 @@ export function TakeExamPage() {
           </h2>
           <ul className="mt-3 list-disc space-y-1.5 pl-5 text-xs leading-5 text-amber-900">
             <li>
-              The countdown timer is controlled by the server and{" "}
-              <b>auto-submits</b> automatically when time reaches 00:00.
+              Your answers are <b>auto-saved</b> to the server as you select options.
+            </li>
+            <li>
+              The timer is server-controlled and <b>auto-submits</b> at 00:00.
             </li>
             {preview.requireFullscreen && (
-              <li>Fullscreen mode is required during the entire examination.</li>
+              <li>Fullscreen mode is required during the examination.</li>
             )}
-            <li>Tab switches, window blurs, copy/paste, and right-click are logged.</li>
+            {preview.requireWebcam && (
+              <li>
+                <b>Webcam snapshot proctoring</b> is enabled for this exam.
+              </li>
+            )}
             <li>
-              Reaching <b>{preview.maxViolations} warnings</b> will automatically submit your exam
-              and lower your Trust Score.
+              Live proctors can monitor activity and send warnings. Reaching{" "}
+              <b>{preview.maxViolations} warnings</b> triggers auto-submission.
             </li>
           </ul>
         </div>
@@ -366,6 +541,13 @@ export function TakeExamPage() {
         </div>
       )}
 
+      {proctorAlert && (
+        <div className="fixed left-1/2 top-5 z-50 flex max-w-md -translate-x-1/2 items-center gap-3 rounded-xl border border-amber-300 bg-amber-500 px-5 py-3 text-sm font-extrabold text-white shadow-2xl">
+          <ShieldAlert size={20} className="shrink-0" />
+          <span>PROCTOR MESSAGE: {proctorAlert}</span>
+        </div>
+      )}
+
       {exam.requireFullscreen && !isFullscreen && (
         <div className="fixed inset-0 z-40 grid place-items-center bg-slate-900/80 p-5 backdrop-blur-sm">
           <div className="max-w-md rounded-2xl bg-white p-8 text-center shadow-2xl">
@@ -392,11 +574,37 @@ export function TakeExamPage() {
             {exam.subject}
           </small>
           <h1 className="mt-1 text-xl font-extrabold">{exam.title}</h1>
+          <div className="mt-1 flex items-center gap-3 text-[11px] font-semibold text-indigo-200">
+            <span className="inline-flex items-center gap-1">
+              <Save size={12} />{" "}
+              {saveState === "saving"
+                ? "Auto-saving…"
+                : saveState === "saved"
+                ? "Draft saved"
+                : "Auto-save ready"}
+            </span>
+            {exam.requireWebcam && (
+              <span className="inline-flex items-center gap-1">
+                {webcamActive ? (
+                  <>
+                    <Camera size={12} className="text-emerald-300" /> Cam ON ({snapshotCount})
+                  </>
+                ) : (
+                  <>
+                    <CameraOff size={12} className="text-amber-300" /> Cam OFF
+                  </>
+                )}
+              </span>
+            )}
+          </div>
         </div>
+
         <div className="flex flex-wrap items-center gap-3">
           <div
             className={`rounded-xl px-4 py-2 text-center ${
-              violationCount > 0 ? "bg-amber-500/20 text-amber-200" : "bg-emerald-500/20 text-emerald-200"
+              violationCount > 0
+                ? "bg-amber-500/20 text-amber-200"
+                : "bg-emerald-500/20 text-emerald-200"
             }`}
           >
             <small className="block text-[10px] font-bold uppercase">Trust Score</small>
@@ -458,9 +666,11 @@ export function TakeExamPage() {
               return (
                 <button
                   key={`${question._id}-${opt.originalIndex}`}
-                  onClick={() =>
-                    setAnswers((prev) => ({ ...prev, [question._id]: opt.originalIndex }))
-                  }
+                  onClick={() => {
+                    const next = { ...answers, [question._id]: opt.originalIndex };
+                    setAnswers(next);
+                    scheduleAutoSave(next);
+                  }}
                   className={`rounded-xl border p-4 text-left text-sm font-semibold transition ${
                     selected
                       ? "border-indigo-500 bg-indigo-50 text-indigo-800 shadow-sm"
@@ -487,13 +697,12 @@ export function TakeExamPage() {
 
             {answers[question._id] !== undefined && (
               <button
-                onClick={() =>
-                  setAnswers((prev) => {
-                    const copy = { ...prev };
-                    delete copy[question._id];
-                    return copy;
-                  })
-                }
+                onClick={() => {
+                  const copy = { ...answers };
+                  delete copy[question._id];
+                  setAnswers(copy);
+                  scheduleAutoSave(copy);
+                }}
                 className="text-xs font-bold text-slate-400 hover:text-rose-500"
               >
                 Clear selection
@@ -520,57 +729,88 @@ export function TakeExamPage() {
           </div>
         </div>
 
-        {/* Question Navigator Sidebar */}
-        <aside className="h-fit rounded-2xl bg-white p-5 shadow-soft">
-          <h3 className="text-sm font-extrabold">Question Palette</h3>
-          <p className="mt-1 text-xs text-slate-400">
-            {answeredCount}/{exam.questions.length} answered
-          </p>
+        {/* Question Navigator + Webcam Preview Sidebar */}
+        <aside className="space-y-4">
+          {exam.requireWebcam && (
+            <div className="overflow-hidden rounded-2xl bg-[#111d42] text-white shadow-soft">
+              <div className="flex items-center justify-between px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-indigo-200">
+                <span className="inline-flex items-center gap-1">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      webcamActive ? "bg-emerald-400 animate-pulse" : "bg-amber-400"
+                    }`}
+                  />
+                  Proctor Cam
+                </span>
+                <span>{snapshotCount}/12 snaps</span>
+              </div>
+              {webcamActive ? (
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="h-36 w-full object-cover"
+                />
+              ) : (
+                <div className="grid h-28 place-items-center p-3 text-center text-xs text-slate-300">
+                  {webcamError || "Waiting for camera…"}
+                </div>
+              )}
+            </div>
+          )}
 
-          <div className="mt-4 grid grid-cols-5 gap-2">
-            {exam.questions.map((q, idx) => {
-              const isCurrent = idx === currentIdx;
-              const isAnswered = answers[q._id] !== undefined;
-              const isFlagged = Boolean(flagged[q._id]);
-              return (
-                <button
-                  key={q._id}
-                  onClick={() => setCurrentIdx(idx)}
-                  className={`relative grid h-10 place-items-center rounded-lg text-xs font-extrabold transition ${
-                    isCurrent
-                      ? "bg-indigo-600 text-white ring-2 ring-indigo-300"
-                      : isFlagged
-                      ? "bg-amber-100 text-amber-800"
-                      : isAnswered
-                      ? "bg-emerald-100 text-emerald-800"
-                      : "bg-slate-100 text-slate-500 hover:bg-slate-200"
-                  }`}
-                >
-                  {idx + 1}
-                </button>
-              );
-            })}
+          <div className="rounded-2xl bg-white p-5 shadow-soft">
+            <h3 className="text-sm font-extrabold">Question Palette</h3>
+            <p className="mt-1 text-xs text-slate-400">
+              {answeredCount}/{exam.questions.length} answered
+            </p>
+
+            <div className="mt-4 grid grid-cols-5 gap-2">
+              {exam.questions.map((q, idx) => {
+                const isCurrent = idx === currentIdx;
+                const isAnswered = answers[q._id] !== undefined;
+                const isFlagged = Boolean(flagged[q._id]);
+                return (
+                  <button
+                    key={q._id}
+                    onClick={() => setCurrentIdx(idx)}
+                    className={`relative grid h-10 place-items-center rounded-lg text-xs font-extrabold transition ${
+                      isCurrent
+                        ? "bg-indigo-600 text-white ring-2 ring-indigo-300"
+                        : isFlagged
+                        ? "bg-amber-100 text-amber-800"
+                        : isAnswered
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-slate-100 text-slate-500 hover:bg-slate-200"
+                    }`}
+                  >
+                    {idx + 1}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-4 space-y-1.5 border-t pt-3 text-[11px] font-semibold text-slate-500">
+              <div className="flex items-center gap-2">
+                <span className="h-3 w-3 rounded bg-emerald-200" /> Answered
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="h-3 w-3 rounded bg-amber-200" /> Flagged for review
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="h-3 w-3 rounded bg-slate-200" /> Unanswered
+              </div>
+            </div>
+
+            <button
+              disabled={submitting}
+              onClick={() => setShowConfirm(true)}
+              className="mt-5 w-full rounded-xl bg-emerald-600 py-3 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+            >
+              {submitting ? "Submitting…" : "Submit examination"}
+            </button>
           </div>
-
-          <div className="mt-4 space-y-1.5 border-t pt-3 text-[11px] font-semibold text-slate-500">
-            <div className="flex items-center gap-2">
-              <span className="h-3 w-3 rounded bg-emerald-200" /> Answered
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="h-3 w-3 rounded bg-amber-200" /> Flagged for review
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="h-3 w-3 rounded bg-slate-200" /> Unanswered
-            </div>
-          </div>
-
-          <button
-            disabled={submitting}
-            onClick={() => setShowConfirm(true)}
-            className="mt-5 w-full rounded-xl bg-emerald-600 py-3 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
-          >
-            {submitting ? "Submitting…" : "Submit examination"}
-          </button>
         </aside>
       </div>
 

@@ -37,6 +37,7 @@ export interface ExamItem {
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
   requireFullscreen: boolean;
+  requireWebcam?: boolean;
   maxViolations: number;
   startsAt?: string | null;
   endsAt?: string | null;
@@ -55,6 +56,12 @@ export interface ViolationLog {
   occurredAt: string;
 }
 
+export interface SnapshotLog {
+  imageData: string;
+  trigger: "exam_start" | "periodic" | "violation";
+  capturedAt: string;
+}
+
 export interface AttemptItem {
   _id: string;
   status: "in_progress" | "submitted" | "auto_submitted";
@@ -64,7 +71,7 @@ export interface AttemptItem {
   passed: boolean;
   violationCount: number;
   trustScore: number;
-  submitReason?: "manual" | "timer_expired" | "max_violations";
+  submitReason?: "manual" | "timer_expired" | "max_violations" | "proctor_forced";
   submittedAt: string;
   startedAt: string;
   exam?: {
@@ -79,6 +86,7 @@ export interface AttemptItem {
     email: string;
   };
   violations?: ViolationLog[];
+  snapshots?: SnapshotLog[];
   examTitle?: string;
   subject?: string;
   passPercentage?: number;

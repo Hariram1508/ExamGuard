@@ -5,9 +5,12 @@ import { admin, asyncRoute, auth } from "../middleware/auth.js";
 import {
   examSchema,
   importQuestionsSchema,
+  saveProgressSchema,
+  snapshotSchema,
   submitAttemptSchema,
   violationSchema,
 } from "../validation/schemas.js";
+import { emitViolationAlert, removeLiveSession } from "../realtime/socket.js";
 
 const router = Router();
 
@@ -366,6 +369,7 @@ router.post(
         violationCount: attempt.violationCount,
         trustScore: attempt.trustScore,
         violations: attempt.violations,
+        draftAnswers: attempt.draftAnswers ? Object.fromEntries(attempt.draftAnswers) : {},
       },
       exam: {
         _id: exam._id,
@@ -377,10 +381,81 @@ router.post(
         passPercentage: exam.passPercentage,
         negativeMarking: exam.negativeMarking,
         requireFullscreen: exam.requireFullscreen,
+        requireWebcam: Boolean(exam.requireWebcam),
         maxViolations: exam.maxViolations,
         questions: preparedQuestions,
       },
     });
+  })
+);
+
+// Auto-save draft answers
+router.patch(
+  "/:id/save-progress",
+  auth,
+  asyncRoute(async (req, res) => {
+    if (req.user!.role !== "student") {
+      res.status(403).json({ message: "Student account required" });
+      return;
+    }
+    const parsed = saveProgressSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ message: "Invalid progress payload" });
+      return;
+    }
+    const attempt = await Attempt.findOne({
+      exam: req.params.id,
+      student: req.user!._id,
+      status: "in_progress",
+    });
+    if (!attempt) {
+      res.status(404).json({ message: "Active attempt not found" });
+      return;
+    }
+    const nextMap = new Map<string, number>();
+    for (const [qId, val] of Object.entries(parsed.data.answers)) {
+      if (val >= 0) nextMap.set(qId, val);
+    }
+    attempt.draftAnswers = nextMap;
+    await attempt.save();
+    res.json({ saved: true, answeredCount: nextMap.size });
+  })
+);
+
+// Upload webcam proctoring snapshot
+router.post(
+  "/:id/snapshots",
+  auth,
+  asyncRoute(async (req, res) => {
+    if (req.user!.role !== "student") {
+      res.status(403).json({ message: "Student account required" });
+      return;
+    }
+    const parsed = snapshotSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ message: parsed.error.issues[0]?.message || "Invalid snapshot" });
+      return;
+    }
+    const attempt = await Attempt.findOne({
+      exam: req.params.id,
+      student: req.user!._id,
+      status: "in_progress",
+    });
+    if (!attempt) {
+      res.status(404).json({ message: "Active attempt not found" });
+      return;
+    }
+    if (attempt.snapshots.length >= 12) {
+      res.json({ stored: false, count: attempt.snapshots.length, limitReached: true });
+      return;
+    }
+    attempt.snapshots.push({
+      imageData: parsed.data.imageData,
+      trigger: parsed.data.trigger,
+      capturedAt: new Date(),
+    });
+    await attempt.save();
+    res.status(201).json({ stored: true, count: attempt.snapshots.length });
   })
 );
 
@@ -417,6 +492,17 @@ router.post(
     attempt.violationCount = attempt.violations.length;
     attempt.trustScore = calcTrustScore(attempt.violations);
     await attempt.save();
+
+    emitViolationAlert({
+      attemptId: String(attempt._id),
+      examId: String(exam._id),
+      studentName: req.user!.name,
+      type: parsed.data.type,
+      message: parsed.data.message || parsed.data.type.replace("_", " "),
+      violationCount: attempt.violationCount,
+      trustScore: attempt.trustScore,
+      occurredAt: new Date().toISOString(),
+    });
 
     res.json({
       violationCount: attempt.violationCount,
@@ -508,6 +594,8 @@ router.post(
     attempt.submittedAt = new Date(now);
     attempt.trustScore = calcTrustScore(attempt.violations);
     await attempt.save();
+
+    removeLiveSession(String(attempt._id));
 
     res.status(200).json({ attempt });
   })

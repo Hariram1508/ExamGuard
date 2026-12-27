@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import {
+  Award,
   AlertTriangle,
   ArrowLeft,
-  Award,
+  Camera,
   CheckCircle2,
   Printer,
   ShieldCheck,
@@ -56,6 +57,8 @@ export function AttemptReviewPage() {
       ? "Auto-submitted (Timer expired)"
       : attempt.submitReason === "max_violations"
       ? "Auto-submitted (Max proctoring warnings)"
+      : attempt.submitReason === "proctor_forced"
+      ? "Auto-submitted (Ended by live proctor)"
       : "Submitted manually";
 
   return (
@@ -240,6 +243,44 @@ export function AttemptReviewPage() {
               </div>
             )}
           </div>
+
+          {/* Webcam Snapshots Gallery */}
+          {attempt.snapshots && attempt.snapshots.length > 0 && (
+            <div className="print-card mt-5 rounded-2xl bg-white p-6 shadow-soft">
+              <h2 className="flex items-center gap-2 text-base font-extrabold">
+                <Camera className="text-indigo-500" size={18} />
+                Webcam Proctoring Snapshots ({attempt.snapshots.length})
+              </h2>
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+                {attempt.snapshots.map((snap, idx) => (
+                  <div
+                    key={idx}
+                    className={`overflow-hidden rounded-xl border ${
+                      snap.trigger === "violation" ? "border-rose-400" : "border-slate-200"
+                    }`}
+                  >
+                    <img
+                      src={snap.imageData}
+                      alt={`Snapshot ${idx + 1}`}
+                      className="h-28 w-full object-cover"
+                    />
+                    <div className="flex items-center justify-between bg-slate-50 px-2 py-1 text-[10px] font-bold">
+                      <span
+                        className={
+                          snap.trigger === "violation" ? "text-rose-600" : "text-slate-600"
+                        }
+                      >
+                        {snap.trigger.replace("_", " ").toUpperCase()}
+                      </span>
+                      <span className="text-slate-400">
+                        {new Date(snap.capturedAt).toLocaleTimeString()}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Detailed Question Breakdown */}
           <div className="mt-5 space-y-4">

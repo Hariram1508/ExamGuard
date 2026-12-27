@@ -153,6 +153,11 @@ export function ExamsPage() {
                       <ShieldAlert size={12} /> Fullscreen · Max {exam.maxViolations} warnings
                     </span>
                   )}
+                  {exam.requireWebcam && (
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-violet-50 px-2.5 py-1 text-[11px] font-semibold text-violet-700">
+                      ● Webcam Snapshots
+                    </span>
+                  )}
                   {exam.negativeMarking > 0 && (
                     <span className="rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-600">
                       -{exam.negativeMarking} negative mark

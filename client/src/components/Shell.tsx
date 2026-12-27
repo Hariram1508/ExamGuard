@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   LogOut,
   PlusCircle,
+  Radio,
   ShieldCheck,
   Users,
 } from "lucide-react";
@@ -25,6 +26,7 @@ export function Shell({ children }: { children: ReactNode }) {
       : []),
     ...(user?.role === "admin"
       ? [
+          { to: "/live", label: "Live monitor", Icon: Radio },
           { to: "/create", label: "Create exam", Icon: PlusCircle },
           { to: "/attempts", label: "All attempts", Icon: Users },
         ]

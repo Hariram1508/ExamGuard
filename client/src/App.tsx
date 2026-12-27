@@ -10,6 +10,7 @@ import { TakeExamPage } from "./pages/TakeExamPage";
 import { ResultsPage } from "./pages/ResultsPage";
 import { AttemptReviewPage } from "./pages/AttemptReviewPage";
 import { AttemptsPage } from "./pages/AttemptsPage";
+import { LiveProctorPage } from "./pages/LiveProctorPage";
 
 export default function App() {
   return (
@@ -29,6 +30,14 @@ export default function App() {
                   <Route path="/exam/:id" element={<TakeExamPage />} />
                   <Route path="/results" element={<ResultsPage />} />
                   <Route path="/results/:id" element={<AttemptReviewPage />} />
+                  <Route
+                    path="/live"
+                    element={
+                      <Gate admin>
+                        <LiveProctorPage />
+                      </Gate>
+                    }
+                  />
                   <Route
                     path="/create"
                     element={

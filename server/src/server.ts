@@ -1,4 +1,5 @@
 import "dotenv/config";
+import http from "http";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -9,6 +10,7 @@ import authRoutes from "./routes/auth.js";
 import dashboardRoutes from "./routes/dashboard.js";
 import examRoutes from "./routes/exams.js";
 import attemptRoutes from "./routes/attempts.js";
+import { initSocket } from "./realtime/socket.js";
 
 const app = express();
 
@@ -70,10 +72,13 @@ if (!process.env.JWT_SECRET) {
   process.exit(1);
 }
 
+const httpServer = http.createServer(app);
+initSocket(httpServer);
+
 mongoose
   .connect(process.env.MONGODB_URI || "")
   .then(() => {
-    app.listen(port, () => console.log(`ExamGuard API v2 listening on port ${port}`));
+    httpServer.listen(port, () => console.log(`ExamGuard API v2.1 + Socket.IO listening on port ${port}`));
   })
   .catch((err) => {
     console.error("MongoDB connection failed:", err);

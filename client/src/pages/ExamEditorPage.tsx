@@ -35,6 +35,7 @@ export function ExamEditorPage() {
   const [negativeMarking, setNegativeMarking] = useState(0);
   const [maxViolations, setMaxViolations] = useState(3);
   const [requireFullscreen, setRequireFullscreen] = useState(true);
+  const [requireWebcam, setRequireWebcam] = useState(false);
   const [shuffleQuestions, setShuffleQuestions] = useState(false);
   const [shuffleOptions, setShuffleOptions] = useState(false);
   const [startsAt, setStartsAt] = useState("");
@@ -57,6 +58,7 @@ export function ExamEditorPage() {
         setNegativeMarking(e.negativeMarking ?? 0);
         setMaxViolations(e.maxViolations ?? 3);
         setRequireFullscreen(e.requireFullscreen ?? true);
+        setRequireWebcam(Boolean(e.requireWebcam));
         setShuffleQuestions(e.shuffleQuestions ?? false);
         setShuffleOptions(e.shuffleOptions ?? false);
         setStartsAt(toLocalDatetimeInput(e.startsAt));
@@ -116,6 +118,7 @@ export function ExamEditorPage() {
       negativeMarking: Number(negativeMarking),
       maxViolations: Number(maxViolations),
       requireFullscreen,
+      requireWebcam,
       shuffleQuestions,
       shuffleOptions,
       startsAt: startsAt ? new Date(startsAt).toISOString() : null,
@@ -264,6 +267,14 @@ export function ExamEditorPage() {
               onChange={(e) => setRequireFullscreen(e.target.checked)}
             />
             Require fullscreen &amp; proctoring
+          </label>
+          <label className="inline-flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={requireWebcam}
+              onChange={(e) => setRequireWebcam(e.target.checked)}
+            />
+            Enable webcam snapshot proctoring
           </label>
           <label className="inline-flex cursor-pointer items-center gap-2">
             <input

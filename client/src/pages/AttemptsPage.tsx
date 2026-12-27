@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { AlertTriangle, Eye, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Download, Eye, ShieldCheck } from "lucide-react";
 import api from "../api";
 import type { AttemptItem, ExamItem } from "../types";
 
@@ -24,6 +24,49 @@ export function AttemptsPage() {
       .then((res) => setItems(res.data.attempts || []))
       .catch(() => {});
   }, [examFilter, flaggedOnly]);
+
+  const exportCsv = () => {
+    if (!items.length) return;
+    const escape = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const headers = [
+      "Student Name",
+      "Student Email",
+      "Exam Title",
+      "Subject",
+      "Score",
+      "Total Marks",
+      "Percentage",
+      "Result",
+      "Trust Score",
+      "Warnings",
+      "Submit Reason",
+      "Submitted At",
+    ];
+    const rows = items.map((a) => [
+      a.student?.name,
+      a.student?.email,
+      a.exam?.title,
+      a.exam?.subject,
+      a.score,
+      a.totalMarks,
+      `${a.percentage}%`,
+      a.passed ? "PASS" : "FAIL",
+      `${a.trustScore}%`,
+      a.violationCount,
+      a.submitReason || "manual",
+      new Date(a.submittedAt).toISOString(),
+    ]);
+    const csv = [headers.map(escape).join(","), ...rows.map((r) => r.map(escape).join(","))].join(
+      "\n"
+    );
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `examguard-attempts-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <>
@@ -57,6 +100,14 @@ export function AttemptsPage() {
             />
             Flagged only
           </label>
+
+          <button
+            onClick={exportCsv}
+            disabled={!items.length}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+          >
+            <Download size={14} /> Export CSV
+          </button>
         </div>
       </div>
 
