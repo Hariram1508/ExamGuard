@@ -55,6 +55,7 @@ export interface IExam {
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
   requireFullscreen: boolean;
+  requireWebcam: boolean;
   maxViolations: number;
   startsAt?: Date | null;
   endsAt?: Date | null;
@@ -77,6 +78,7 @@ const examSchema = new Schema<IExam>(
     shuffleQuestions: { type: Boolean, default: false },
     shuffleOptions: { type: Boolean, default: false },
     requireFullscreen: { type: Boolean, default: true },
+    requireWebcam: { type: Boolean, default: false },
     maxViolations: { type: Number, default: 3, min: 1, max: 20 },
     startsAt: { type: Date, default: null },
     endsAt: { type: Date, default: null },
@@ -110,12 +112,20 @@ export interface IAnswer {
   marksAwarded: number;
 }
 
+export interface ISnapshot {
+  imageData: string;
+  trigger: "exam_start" | "periodic" | "violation";
+  capturedAt: Date;
+}
+
 export interface IAttempt {
   _id: Types.ObjectId;
   exam: Types.ObjectId;
   student: Types.ObjectId;
   status: "in_progress" | "submitted" | "auto_submitted";
   answers: IAnswer[];
+  draftAnswers: Map<string, number>;
+  snapshots: ISnapshot[];
   score: number;
   totalMarks: number;
   percentage: number;
@@ -123,13 +133,26 @@ export interface IAttempt {
   startedAt: Date;
   expiresAt: Date;
   submittedAt?: Date | null;
-  submitReason?: "manual" | "timer_expired" | "max_violations";
+  submitReason?: "manual" | "timer_expired" | "max_violations" | "proctor_forced";
   violations: IViolation[];
   violationCount: number;
   trustScore: number;
   createdAt: Date;
   updatedAt: Date;
 }
+
+const snapshotSchema = new Schema<ISnapshot>(
+  {
+    imageData: { type: String, required: true },
+    trigger: {
+      type: String,
+      enum: ["exam_start", "periodic", "violation"],
+      default: "periodic",
+    },
+    capturedAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
 
 const violationSchema = new Schema<IViolation>(
   {
@@ -168,6 +191,8 @@ const attemptSchema = new Schema<IAttempt>(
         marksAwarded: Number,
       },
     ],
+    draftAnswers: { type: Map, of: Number, default: () => new Map() },
+    snapshots: { type: [snapshotSchema], default: [] },
     score: { type: Number, default: 0 },
     totalMarks: { type: Number, default: 0 },
     percentage: { type: Number, default: 0 },
@@ -177,7 +202,7 @@ const attemptSchema = new Schema<IAttempt>(
     submittedAt: { type: Date, default: null },
     submitReason: {
       type: String,
-      enum: ["manual", "timer_expired", "max_violations"],
+      enum: ["manual", "timer_expired", "max_violations", "proctor_forced"],
       default: "manual",
     },
     violations: { type: [violationSchema], default: [] },

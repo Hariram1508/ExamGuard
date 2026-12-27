@@ -36,6 +36,7 @@ export const examSchema = z.object({
   shuffleQuestions: z.boolean().optional().default(false),
   shuffleOptions: z.boolean().optional().default(false),
   requireFullscreen: z.boolean().optional().default(true),
+  requireWebcam: z.boolean().optional().default(false),
   maxViolations: z.number().int().min(1).max(20).optional().default(3),
   startsAt: z.string().datetime().nullable().optional().or(z.literal("")),
   endsAt: z.string().datetime().nullable().optional().or(z.literal("")),
@@ -68,7 +69,22 @@ export const submitAttemptSchema = z.object({
     )
     .default([]),
   submitReason: z
-    .enum(["manual", "timer_expired", "max_violations"])
+    .enum(["manual", "timer_expired", "max_violations", "proctor_forced"])
     .optional()
     .default("manual"),
+});
+
+export const saveProgressSchema = z.object({
+  answers: z.record(z.string(), z.number().int().min(-1).max(10)),
+});
+
+export const snapshotSchema = z.object({
+  imageData: z
+    .string()
+    .min(20)
+    .max(300000, "Snapshot too large")
+    .refine((s) => s.startsWith("data:image/jpeg;base64,") || s.startsWith("data:image/webp;base64,"), {
+      message: "Invalid image format",
+    }),
+  trigger: z.enum(["exam_start", "periodic", "violation"]).optional().default("periodic"),
 });
