@@ -24,7 +24,10 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
       }
       navigate("/dashboard");
     } catch (err: any) {
-      setError(err.response?.data?.message || "Unable to continue");
+      setError(
+        err.response?.data?.message ||
+          "Cannot reach the server (http://localhost:5000). Make sure the backend is running."
+      );
     } finally {
       setBusy(false);
     }
