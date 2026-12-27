@@ -6,6 +6,8 @@ export interface AuthRequest extends Request {
   user?: IUser;
 }
 
+export const AUTH_COOKIE = "eg_token";
+
 export const asyncRoute =
   (fn: (req: AuthRequest, res: Response, next: NextFunction) => Promise<unknown>): RequestHandler =>
   (req, res, next) => {
@@ -15,9 +17,42 @@ export const asyncRoute =
 export const signToken = (userId: string) =>
   jwt.sign({ id: userId }, process.env.JWT_SECRET!, { expiresIn: "7d" });
 
+export function setAuthCookie(res: Response, token: string) {
+  const isProd = process.env.NODE_ENV === "production";
+  res.cookie(AUTH_COOKIE, token, {
+    httpOnly: true,
+    sameSite: isProd ? "none" : "lax",
+    secure: isProd,
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+    path: "/",
+  });
+}
+
+export function clearAuthCookie(res: Response) {
+  const isProd = process.env.NODE_ENV === "production";
+  res.clearCookie(AUTH_COOKIE, {
+    httpOnly: true,
+    sameSite: isProd ? "none" : "lax",
+    secure: isProd,
+    path: "/",
+  });
+}
+
+function readCookie(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(";");
+  for (const part of parts) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return decodeURIComponent(v.join("="));
+  }
+  return null;
+}
+
 export const auth = asyncRoute(async (req, res, next) => {
   const header = req.headers.authorization;
-  const token = header?.startsWith("Bearer ") ? header.slice(7) : null;
+  const bearer = header?.startsWith("Bearer ") ? header.slice(7) : null;
+  const token = bearer || readCookie(req.headers.cookie, AUTH_COOKIE);
+
   if (!token) {
     res.status(401).json({ message: "Login required" });
     return;

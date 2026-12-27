@@ -1,14 +1,18 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   BookOpenCheck,
   ChartNoAxesCombined,
+  ClipboardCheck,
   ClipboardList,
   LayoutDashboard,
   LogOut,
+  Moon,
   PlusCircle,
   Radio,
   ShieldCheck,
+  Sun,
+  UserCircle,
   Users,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
@@ -17,6 +21,12 @@ export function Shell({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const [dark, setDark] = useState(() => localStorage.getItem("eg_theme") === "dark");
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", dark);
+    localStorage.setItem("eg_theme", dark ? "dark" : "light");
+  }, [dark]);
 
   const links = [
     { to: "/dashboard", label: "Overview", Icon: LayoutDashboard },
@@ -28,9 +38,11 @@ export function Shell({ children }: { children: ReactNode }) {
       ? [
           { to: "/live", label: "Live monitor", Icon: Radio },
           { to: "/create", label: "Create exam", Icon: PlusCircle },
+          { to: "/grading", label: "Grading queue", Icon: ClipboardCheck },
           { to: "/attempts", label: "All attempts", Icon: Users },
         ]
       : []),
+    { to: "/profile", label: "Profile", Icon: UserCircle },
   ];
 
   const isActive = (to: string) =>
@@ -59,7 +71,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <Link
               key={to}
               to={to}
-              className={`mb-1 flex shrink-0 items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold transition ${
+              className={`mb-1 flex shrink-0 items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
                 isActive(to)
                   ? "bg-indigo-500 text-white shadow-md shadow-indigo-950/30"
                   : "text-slate-300 hover:bg-white/10 hover:text-white"
@@ -71,11 +83,11 @@ export function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
 
-        <div className="mt-8 hidden rounded-2xl border border-white/10 bg-white/5 p-4 md:block">
+        <div className="mt-6 hidden rounded-2xl border border-white/10 bg-white/5 p-4 md:block">
           <ShieldCheck className="mb-2 text-emerald-300" size={20} />
           <b className="text-sm">Integrity Enabled</b>
           <p className="mt-1 text-xs leading-5 text-slate-400">
-            Server-synced timers, fullscreen lock &amp; violation logging protect every exam.
+            Live proctoring, HttpOnly cookies, auto-save &amp; AI study insights.
           </p>
         </div>
 
@@ -85,8 +97,8 @@ export function Shell({ children }: { children: ReactNode }) {
             <small className="capitalize text-slate-400">{user?.role}</small>
           </div>
           <button
-            onClick={() => {
-              logout();
+            onClick={async () => {
+              await logout();
               navigate("/login");
             }}
             title="Sign out"
@@ -107,9 +119,19 @@ export function Shell({ children }: { children: ReactNode }) {
               Your learning, proctoring and assessment command center
             </p>
           </div>
-          <span className="rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-emerald-600 shadow-sm">
-            ● System online
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setDark((d) => !d)}
+              title="Toggle theme"
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-600 shadow-sm hover:bg-slate-50"
+            >
+              {dark ? <Sun size={14} className="text-amber-400" /> : <Moon size={14} />}
+              {dark ? "Light" : "Dark"}
+            </button>
+            <span className="rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-emerald-600 shadow-sm">
+              ● System online
+            </span>
+          </div>
         </header>
         {children}
       </main>

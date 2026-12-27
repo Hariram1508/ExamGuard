@@ -6,6 +6,8 @@ export interface IUser {
   email: string;
   password: string;
   role: "admin" | "student";
+  resetTokenHash?: string | null;
+  resetTokenExpiresAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -16,6 +18,8 @@ const userSchema = new Schema<IUser>(
     email: { type: String, unique: true, lowercase: true, trim: true, required: true },
     password: { type: String, required: true, select: false },
     role: { type: String, enum: ["admin", "student"], default: "student" },
+    resetTokenHash: { type: String, default: null, select: false },
+    resetTokenExpiresAt: { type: Date, default: null, select: false },
   },
   { timestamps: true }
 );
@@ -24,6 +28,7 @@ export const User = mongoose.model<IUser>("User", userSchema);
 
 export interface IQuestion {
   _id: Types.ObjectId;
+  type: "mcq" | "descriptive";
   prompt: string;
   options: string[];
   correctAnswer: number;
@@ -32,13 +37,10 @@ export interface IQuestion {
 }
 
 const questionSchema = new Schema<IQuestion>({
+  type: { type: String, enum: ["mcq", "descriptive"], default: "mcq" },
   prompt: { type: String, required: true, trim: true },
-  options: {
-    type: [String],
-    required: true,
-    validate: [(v: string[]) => v.length >= 2, "At least 2 options required"],
-  },
-  correctAnswer: { type: Number, required: true },
+  options: { type: [String], default: [] },
+  correctAnswer: { type: Number, default: 0 },
   marks: { type: Number, default: 1, min: 1 },
   explanation: { type: String, default: "", trim: true },
 });
@@ -108,8 +110,11 @@ export interface IViolation {
 export interface IAnswer {
   questionId: Types.ObjectId;
   selectedAnswer: number;
+  textAnswer?: string;
   isCorrect: boolean;
   marksAwarded: number;
+  pendingReview?: boolean;
+  feedback?: string;
 }
 
 export interface ISnapshot {
@@ -125,6 +130,8 @@ export interface IAttempt {
   status: "in_progress" | "submitted" | "auto_submitted";
   answers: IAnswer[];
   draftAnswers: Map<string, number>;
+  draftTextAnswers: Map<string, string>;
+  needsGrading: boolean;
   snapshots: ISnapshot[];
   score: number;
   totalMarks: number;
@@ -187,11 +194,16 @@ const attemptSchema = new Schema<IAttempt>(
       {
         questionId: Schema.Types.ObjectId,
         selectedAnswer: Number,
+        textAnswer: { type: String, default: "" },
         isCorrect: Boolean,
         marksAwarded: Number,
+        pendingReview: { type: Boolean, default: false },
+        feedback: { type: String, default: "" },
       },
     ],
     draftAnswers: { type: Map, of: Number, default: () => new Map() },
+    draftTextAnswers: { type: Map, of: String, default: () => new Map() },
+    needsGrading: { type: Boolean, default: false },
     snapshots: { type: [snapshotSchema], default: [] },
     score: { type: Number, default: 0 },
     totalMarks: { type: Number, default: 0 },

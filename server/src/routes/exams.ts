@@ -344,12 +344,18 @@ router.post(
 
     const seed = `${attempt._id}-${exam._id}`;
     let preparedQuestions = exam.questions.map((q) => {
-      const optionsWithIdx = q.options.map((text, idx) => ({ text, originalIndex: idx }));
-      const orderedOptions = exam.shuffleOptions
-        ? deterministicShuffle(optionsWithIdx, `${seed}-${q._id}`)
-        : optionsWithIdx;
+      const qType = q.type || "mcq";
+      const optionsWithIdx =
+        qType === "mcq"
+          ? q.options.map((text, idx) => ({ text, originalIndex: idx }))
+          : [];
+      const orderedOptions =
+        qType === "mcq" && exam.shuffleOptions
+          ? deterministicShuffle(optionsWithIdx, `${seed}-${q._id}`)
+          : optionsWithIdx;
       return {
         _id: q._id,
+        type: qType,
         prompt: q.prompt,
         marks: q.marks,
         options: orderedOptions,
@@ -370,6 +376,9 @@ router.post(
         trustScore: attempt.trustScore,
         violations: attempt.violations,
         draftAnswers: attempt.draftAnswers ? Object.fromEntries(attempt.draftAnswers) : {},
+        draftTextAnswers: attempt.draftTextAnswers
+          ? Object.fromEntries(attempt.draftTextAnswers)
+          : {},
       },
       exam: {
         _id: exam._id,
@@ -413,12 +422,17 @@ router.patch(
       return;
     }
     const nextMap = new Map<string, number>();
-    for (const [qId, val] of Object.entries(parsed.data.answers)) {
+    for (const [qId, val] of Object.entries(parsed.data.answers || {})) {
       if (val >= 0) nextMap.set(qId, val);
     }
+    const nextTextMap = new Map<string, string>();
+    for (const [qId, txt] of Object.entries(parsed.data.textAnswers || {})) {
+      if (txt.trim()) nextTextMap.set(qId, txt);
+    }
     attempt.draftAnswers = nextMap;
+    attempt.draftTextAnswers = nextTextMap;
     await attempt.save();
-    res.json({ saved: true, answeredCount: nextMap.size });
+    res.json({ saved: true, answeredCount: nextMap.size + nextTextMap.size });
   })
 );
 
@@ -553,15 +567,28 @@ router.post(
       : parsed.data.submitReason;
 
     const submittedMap = new Map(
-      parsed.data.answers.map((a) => [String(a.questionId), a.selectedAnswer])
+      parsed.data.answers.map((a) => [String(a.questionId), a])
     );
 
     let rawScore = 0;
+    let hasPendingDescriptive = false;
     const negPenalty = Number(exam.negativeMarking || 0);
     const evaluatedAnswers = exam.questions.map((q) => {
-      const selected = submittedMap.has(String(q._id))
-        ? submittedMap.get(String(q._id))!
-        : -1;
+      const entry = submittedMap.get(String(q._id));
+      if (q.type === "descriptive") {
+        const text = (entry?.textAnswer || "").trim();
+        if (text) hasPendingDescriptive = true;
+        return {
+          questionId: q._id,
+          selectedAnswer: -1,
+          textAnswer: text,
+          isCorrect: false,
+          marksAwarded: 0,
+          pendingReview: Boolean(text),
+          feedback: "",
+        };
+      }
+      const selected = entry && Number.isInteger(entry.selectedAnswer) ? entry.selectedAnswer : -1;
       const attempted = selected >= 0;
       const isCorrect = attempted && selected === q.correctAnswer;
       let marksAwarded = 0;
@@ -574,17 +601,21 @@ router.post(
       return {
         questionId: q._id,
         selectedAnswer: selected,
+        textAnswer: "",
         isCorrect,
         marksAwarded,
+        pendingReview: false,
+        feedback: "",
       };
     });
 
     const totalMarks = computeTotalMarks(exam.questions);
     const finalScore = Math.max(0, Math.round(rawScore * 100) / 100);
     const percentage = totalMarks ? Math.round((finalScore / totalMarks) * 100) : 0;
-    const passed = percentage >= (exam.passPercentage ?? 40);
+    const passed = !hasPendingDescriptive && percentage >= (exam.passPercentage ?? 40);
 
     attempt.answers = evaluatedAnswers;
+    attempt.needsGrading = hasPendingDescriptive;
     attempt.score = finalScore;
     attempt.totalMarks = totalMarks;
     attempt.percentage = percentage;

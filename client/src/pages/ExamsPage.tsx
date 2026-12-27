@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock3,
   Edit3,
+  Search,
   ShieldAlert,
   Shuffle,
   Trash2,
@@ -18,6 +19,8 @@ export function ExamsPage() {
   const { user } = useAuth();
   const [exams, setExams] = useState<ExamItem[]>([]);
   const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
+  const [subjectFilter, setSubjectFilter] = useState("All");
   const [importTarget, setImportTarget] = useState<ExamItem | null>(null);
   const [importJson, setImportJson] = useState("");
   const [importError, setImportError] = useState("");
@@ -71,6 +74,17 @@ export function ExamsPage() {
   };
 
   const isAdmin = user?.role === "admin";
+  const subjects = ["All", ...Array.from(new Set(exams.map((e) => e.subject)))];
+  const filteredExams = exams.filter((e) => {
+    const matchesSubject = subjectFilter === "All" || e.subject === subjectFilter;
+    const q = search.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      e.title.toLowerCase().includes(q) ||
+      e.subject.toLowerCase().includes(q) ||
+      (e.description || "").toLowerCase().includes(q);
+    return matchesSubject && matchesSearch;
+  });
 
   return (
     <>
@@ -95,8 +109,35 @@ export function ExamsPage() {
 
       {error && <p className="mb-4 rounded-xl bg-rose-50 p-4 text-sm text-rose-600">{error}</p>}
 
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="relative w-full max-w-sm">
+          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search exams by title or subject…"
+            className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-4 text-sm outline-none focus:border-indigo-500"
+          />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {subjects.map((sub) => (
+            <button
+              key={sub}
+              onClick={() => setSubjectFilter(sub)}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+                subjectFilter === sub
+                  ? "bg-indigo-600 text-white"
+                  : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              {sub}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="grid gap-5 lg:grid-cols-2">
-        {exams.map((exam) => {
+        {filteredExams.map((exam) => {
           const att = exam.myAttempt;
           const completed = att && att.status !== "in_progress";
           const inProgress = att && att.status === "in_progress";
@@ -251,9 +292,9 @@ export function ExamsPage() {
         })}
       </div>
 
-      {!exams.length && !error && (
+      {!filteredExams.length && !error && (
         <p className="rounded-2xl bg-white p-10 text-center text-slate-500 shadow-soft">
-          No exams available yet.
+          No exams match your filter.
         </p>
       )}
 

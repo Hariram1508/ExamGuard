@@ -11,6 +11,8 @@ import { ResultsPage } from "./pages/ResultsPage";
 import { AttemptReviewPage } from "./pages/AttemptReviewPage";
 import { AttemptsPage } from "./pages/AttemptsPage";
 import { LiveProctorPage } from "./pages/LiveProctorPage";
+import { GradingQueuePage } from "./pages/GradingQueuePage";
+import { ProfilePage } from "./pages/ProfilePage";
 
 export default function App() {
   return (
@@ -30,6 +32,15 @@ export default function App() {
                   <Route path="/exam/:id" element={<TakeExamPage />} />
                   <Route path="/results" element={<ResultsPage />} />
                   <Route path="/results/:id" element={<AttemptReviewPage />} />
+                  <Route path="/profile" element={<ProfilePage />} />
+                  <Route
+                    path="/grading"
+                    element={
+                      <Gate admin>
+                        <GradingQueuePage />
+                      </Gate>
+                    }
+                  />
                   <Route
                     path="/live"
                     element={

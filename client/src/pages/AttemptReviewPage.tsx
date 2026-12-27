@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Printer,
   ShieldCheck,
+  Sparkles,
   XCircle,
 } from "lucide-react";
 import api from "../api";
@@ -21,6 +22,7 @@ export function AttemptReviewPage() {
   const [attempt, setAttempt] = useState<AttemptItem | null>(null);
   const [review, setReview] = useState<ReviewItem[]>([]);
   const [tab, setTab] = useState<"review" | "certificate">("review");
+  const [coach, setCoach] = useState<any>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -31,6 +33,10 @@ export function AttemptReviewPage() {
         setReview(res.data.review || []);
       })
       .catch((err) => setError(err.response?.data?.message || "Unable to load result"));
+    api
+      .get(`/ai/study-coach/${id}`)
+      .then((res) => setCoach(res.data))
+      .catch(() => {});
   }, [id]);
 
   if (error) {
@@ -282,63 +288,101 @@ export function AttemptReviewPage() {
             </div>
           )}
 
+          {/* AI Weak-Area Study Coach */}
+          {coach && (
+            <div className="no-print mt-5 rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50 to-violet-50 p-6 shadow-soft">
+              <h2 className="flex items-center gap-2 text-base font-extrabold text-indigo-900">
+                <Sparkles className="text-indigo-600" size={18} />
+                AI Weak-Area Study Coach
+              </h2>
+              <p className="mt-2 text-sm text-indigo-950">{coach.summary}</p>
+              {coach.actionPlan?.length > 0 && (
+                <ul className="mt-3 list-disc space-y-1 pl-5 text-xs font-semibold text-indigo-800">
+                  {coach.actionPlan.map((step: string, i: number) => (
+                    <li key={i}>{step}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
           {/* Detailed Question Breakdown */}
           <div className="mt-5 space-y-4">
             {review.map((item, idx) => (
               <div key={item.questionId} className="print-card rounded-2xl bg-white p-6 shadow-soft">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
-                  <span className="text-slate-400">QUESTION {idx + 1}</span>
+                  <span className="text-slate-400">
+                    QUESTION {idx + 1} · {(item.type || "mcq").toUpperCase()}
+                  </span>
                   <span
                     className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 ${
-                      item.isCorrect
+                      item.pendingReview
+                        ? "bg-amber-50 text-amber-700"
+                        : item.isCorrect
                         ? "bg-emerald-50 text-emerald-700"
-                        : item.selectedAnswer === -1
+                        : item.type !== "descriptive" && item.selectedAnswer === -1
                         ? "bg-slate-100 text-slate-500"
                         : "bg-rose-50 text-rose-600"
                     }`}
                   >
-                    {item.isCorrect ? (
-                      <CheckCircle2 size={13} />
+                    {item.pendingReview ? (
+                      "Pending Manual Grade"
+                    ) : item.isCorrect ? (
+                      <>
+                        <CheckCircle2 size={13} /> Awarded (+{item.marksAwarded})
+                      </>
+                    ) : item.type !== "descriptive" && item.selectedAnswer === -1 ? (
+                      "Skipped (0)"
                     ) : (
-                      <XCircle size={13} />
+                      <>
+                        <XCircle size={13} /> Incorrect ({item.marksAwarded})
+                      </>
                     )}
-                    {item.isCorrect
-                      ? `Correct (+${item.marksAwarded})`
-                      : item.selectedAnswer === -1
-                      ? "Skipped (0)"
-                      : `Incorrect (${item.marksAwarded})`}
                   </span>
                 </div>
 
                 <h3 className="text-base font-bold text-slate-900">{item.prompt}</h3>
 
-                <div className="mt-3 grid gap-2">
-                  {item.options.map((opt, oIdx) => {
-                    const isCorrect = oIdx === item.correctAnswer;
-                    const isSelected = oIdx === item.selectedAnswer;
-                    return (
-                      <div
-                        key={oIdx}
-                        className={`flex items-center justify-between rounded-xl border px-4 py-2.5 text-sm ${
-                          isCorrect
-                            ? "border-emerald-400 bg-emerald-50 font-semibold text-emerald-800"
-                            : isSelected
-                            ? "border-rose-300 bg-rose-50 font-semibold text-rose-700"
-                            : "border-slate-100 text-slate-600"
-                        }`}
-                      >
-                        <span>
-                          <b className="mr-2">{String.fromCharCode(65 + oIdx)}.</b>
-                          {opt}
-                        </span>
-                        {isCorrect && <span className="text-[11px] font-bold">✓ Correct answer</span>}
-                        {isSelected && !isCorrect && (
-                          <span className="text-[11px] font-bold">Your choice</span>
-                        )}
+                {item.type === "descriptive" ? (
+                  <div className="mt-3 space-y-2">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-800">
+                      {item.textAnswer || <em className="text-slate-400">No answer submitted.</em>}
+                    </div>
+                    {item.feedback && (
+                      <div className="rounded-xl bg-emerald-50 px-4 py-2.5 text-xs text-emerald-900">
+                        <b>Grader Feedback:</b> {item.feedback}
                       </div>
-                    );
-                  })}
-                </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mt-3 grid gap-2">
+                    {item.options.map((opt, oIdx) => {
+                      const isCorrect = oIdx === item.correctAnswer;
+                      const isSelected = oIdx === item.selectedAnswer;
+                      return (
+                        <div
+                          key={oIdx}
+                          className={`flex items-center justify-between rounded-xl border px-4 py-2.5 text-sm ${
+                            isCorrect
+                              ? "border-emerald-400 bg-emerald-50 font-semibold text-emerald-800"
+                              : isSelected
+                              ? "border-rose-300 bg-rose-50 font-semibold text-rose-700"
+                              : "border-slate-100 text-slate-600"
+                          }`}
+                        >
+                          <span>
+                            <b className="mr-2">{String.fromCharCode(65 + oIdx)}.</b>
+                            {opt}
+                          </span>
+                          {isCorrect && <span className="text-[11px] font-bold">✓ Correct answer</span>}
+                          {isSelected && !isCorrect && (
+                            <span className="text-[11px] font-bold">Your choice</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {item.explanation && (
                   <div className="mt-3 rounded-xl bg-indigo-50 px-4 py-3 text-xs leading-5 text-indigo-900">

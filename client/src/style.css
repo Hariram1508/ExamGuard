@@ -12,6 +12,7 @@ body {
   background: #f5f7fc;
   color: #192443;
   font-family: 'DM Sans', sans-serif;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 h1,
@@ -36,6 +37,66 @@ h3 {
 .field:focus {
   border-color: #6366f1;
   box-shadow: 0 0 0 4px #eef2ff;
+}
+
+/* Dark Mode Theme */
+html.dark body {
+  background: #0b1120;
+  color: #e2e8f0;
+}
+
+html.dark .bg-white {
+  background-color: #111b33 !important;
+  color: #e2e8f0;
+}
+
+html.dark .bg-slate-50,
+html.dark .bg-slate-50\/50,
+html.dark .bg-slate-50\/60 {
+  background-color: #17233f !important;
+}
+
+html.dark .bg-slate-100 {
+  background-color: #1e2d4f !important;
+  color: #cbd5e1;
+}
+
+html.dark .border-slate-100,
+html.dark .border-slate-200 {
+  border-color: #243356 !important;
+}
+
+html.dark .text-slate-900,
+html.dark .text-slate-800 {
+  color: #f1f5f9 !important;
+}
+
+html.dark .text-slate-700,
+html.dark .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+
+html.dark .text-slate-500,
+html.dark .text-slate-400 {
+  color: #94a3b8 !important;
+}
+
+html.dark .field,
+html.dark select,
+html.dark textarea,
+html.dark input:not([type="checkbox"]):not([type="radio"]) {
+  background-color: #0f172a !important;
+  border-color: #2b3b60 !important;
+  color: #f1f5f9 !important;
+}
+
+html.dark .field:focus {
+  border-color: #818cf8 !important;
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.25) !important;
+}
+
+html.dark .shadow-soft {
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35) !important;
 }
 
 @media print {

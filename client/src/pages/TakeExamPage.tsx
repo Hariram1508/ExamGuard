@@ -24,6 +24,7 @@ interface PreparedOption {
 
 interface PreparedQuestion {
   _id: string;
+  type?: "mcq" | "descriptive";
   prompt: string;
   marks: number;
   options: PreparedOption[];
@@ -54,6 +55,7 @@ export function TakeExamPage() {
   const [expiresAt, setExpiresAt] = useState<number>(0);
   const [remaining, setRemaining] = useState(0);
   const [answers, setAnswers] = useState<Record<string, number>>({});
+  const [textAnswers, setTextAnswers] = useState<Record<string, string>>({});
   const [flagged, setFlagged] = useState<Record<string, boolean>>({});
   const [currentIdx, setCurrentIdx] = useState(0);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
@@ -74,6 +76,7 @@ export function TakeExamPage() {
 
   const submittedRef = useRef(false);
   const answersRef = useRef<Record<string, number>>({});
+  const textAnswersRef = useRef<Record<string, string>>({});
   const lastBlurRef = useRef(0);
   const socketRef = useRef<Socket | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -83,6 +86,10 @@ export function TakeExamPage() {
   useEffect(() => {
     answersRef.current = answers;
   }, [answers]);
+
+  useEffect(() => {
+    textAnswersRef.current = textAnswers;
+  }, [textAnswers]);
 
   // Cleanup camera & socket on unmount
   useEffect(() => {
@@ -171,11 +178,16 @@ export function TakeExamPage() {
           document.exitFullscreen().catch(() => {});
         }
         socketRef.current?.emit("exam:leave", { attemptId });
+        const qIds = new Set([
+          ...Object.keys(answersRef.current),
+          ...Object.keys(textAnswersRef.current),
+        ]);
         const payload = {
           submitReason: reason,
-          answers: Object.entries(answersRef.current).map(([questionId, selectedAnswer]) => ({
+          answers: Array.from(qIds).map((questionId) => ({
             questionId,
-            selectedAnswer,
+            selectedAnswer: answersRef.current[questionId] ?? -1,
+            textAnswer: textAnswersRef.current[questionId] ?? "",
           })),
         };
         const res = await api.post(`/exams/${id}/submit`, payload);
@@ -259,6 +271,10 @@ export function TakeExamPage() {
         setAnswers(att.draftAnswers);
         answersRef.current = att.draftAnswers;
       }
+      if (att.draftTextAnswers && typeof att.draftTextAnswers === "object") {
+        setTextAnswers(att.draftTextAnswers);
+        textAnswersRef.current = att.draftTextAnswers;
+      }
     } catch (err: any) {
       if (err.response?.data?.attemptId) {
         navigate(`/results/${err.response.data.attemptId}`, { replace: true });
@@ -327,12 +343,15 @@ export function TakeExamPage() {
 
   // Auto-save draft answers to server
   const scheduleAutoSave = useCallback(
-    (nextAnswers: Record<string, number>) => {
+    (nextAnswers: Record<string, number>, nextTextAnswers?: Record<string, string>) => {
       setSaveState("saving");
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(async () => {
         try {
-          await api.patch(`/exams/${id}/save-progress`, { answers: nextAnswers });
+          await api.patch(`/exams/${id}/save-progress`, {
+            answers: nextAnswers,
+            textAnswers: nextTextAnswers ?? textAnswersRef.current,
+          });
           setSaveState("saved");
         } catch {
           setSaveState("idle");
@@ -527,7 +546,12 @@ export function TakeExamPage() {
   }
 
   const question = exam.questions[currentIdx];
-  const answeredCount = Object.keys(answers).length;
+  const answeredCount = new Set([
+    ...Object.keys(answers),
+    ...Object.entries(textAnswers)
+      .filter(([, v]) => v.trim().length > 0)
+      .map(([k]) => k),
+  ]).size;
   const mins = String(Math.floor(remaining / 60)).padStart(2, "0");
   const secs = String(remaining % 60).padStart(2, "0");
   const lowTime = remaining <= 60;
@@ -661,29 +685,43 @@ export function TakeExamPage() {
           <h2 className="text-lg font-bold leading-relaxed text-slate-900">{question.prompt}</h2>
 
           <div className="mt-5 grid gap-2.5">
-            {question.options.map((opt, displayIdx) => {
-              const selected = answers[question._id] === opt.originalIndex;
-              return (
-                <button
-                  key={`${question._id}-${opt.originalIndex}`}
-                  onClick={() => {
-                    const next = { ...answers, [question._id]: opt.originalIndex };
-                    setAnswers(next);
-                    scheduleAutoSave(next);
-                  }}
-                  className={`rounded-xl border p-4 text-left text-sm font-semibold transition ${
-                    selected
-                      ? "border-indigo-500 bg-indigo-50 text-indigo-800 shadow-sm"
-                      : "border-slate-200 hover:bg-slate-50"
-                  }`}
-                >
-                  <b className="mr-3 inline-grid h-6 w-6 place-items-center rounded-md bg-white text-xs text-slate-600 shadow-sm">
-                    {String.fromCharCode(65 + displayIdx)}
-                  </b>
-                  {opt.text}
-                </button>
-              );
-            })}
+            {question.type === "descriptive" ? (
+              <textarea
+                rows={6}
+                className="field select-text text-sm"
+                placeholder="Type your detailed answer here (auto-saved automatically)…"
+                value={textAnswers[question._id] || ""}
+                onChange={(e) => {
+                  const nextText = { ...textAnswers, [question._id]: e.target.value };
+                  setTextAnswers(nextText);
+                  scheduleAutoSave(answers, nextText);
+                }}
+              />
+            ) : (
+              question.options.map((opt, displayIdx) => {
+                const selected = answers[question._id] === opt.originalIndex;
+                return (
+                  <button
+                    key={`${question._id}-${opt.originalIndex}`}
+                    onClick={() => {
+                      const next = { ...answers, [question._id]: opt.originalIndex };
+                      setAnswers(next);
+                      scheduleAutoSave(next);
+                    }}
+                    className={`rounded-xl border p-4 text-left text-sm font-semibold transition ${
+                      selected
+                        ? "border-indigo-500 bg-indigo-50 text-indigo-800 shadow-sm"
+                        : "border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    <b className="mr-3 inline-grid h-6 w-6 place-items-center rounded-md bg-white text-xs text-slate-600 shadow-sm">
+                      {String.fromCharCode(65 + displayIdx)}
+                    </b>
+                    {opt.text}
+                  </button>
+                );
+              })
+            )}
           </div>
 
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t pt-5">

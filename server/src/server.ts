@@ -10,6 +10,7 @@ import authRoutes from "./routes/auth.js";
 import dashboardRoutes from "./routes/dashboard.js";
 import examRoutes from "./routes/exams.js";
 import attemptRoutes from "./routes/attempts.js";
+import aiRoutes from "./routes/ai.js";
 import { initSocket } from "./realtime/socket.js";
 
 const app = express();
@@ -52,6 +53,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/exams", examRoutes);
 app.use("/api/attempts", attemptRoutes);
+app.use("/api/ai", aiRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({ message: "API endpoint not found" });

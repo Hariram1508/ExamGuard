@@ -7,6 +7,7 @@ export interface User {
 
 export interface QuestionForm {
   _id?: string;
+  type?: "mcq" | "descriptive";
   prompt: string;
   options: string[];
   correctAnswer: number;
@@ -69,6 +70,7 @@ export interface AttemptItem {
   totalMarks: number;
   percentage: number;
   passed: boolean;
+  needsGrading?: boolean;
   violationCount: number;
   trustScore: number;
   submitReason?: "manual" | "timer_expired" | "max_violations" | "proctor_forced";
@@ -96,12 +98,16 @@ export interface AttemptItem {
 
 export interface ReviewItem {
   questionId: string;
+  type?: "mcq" | "descriptive";
   prompt: string;
   options: string[];
   marks: number;
   correctAnswer: number;
   explanation: string;
   selectedAnswer: number;
+  textAnswer?: string;
   isCorrect: boolean;
   marksAwarded: number;
+  pendingReview?: boolean;
+  feedback?: string;
 }

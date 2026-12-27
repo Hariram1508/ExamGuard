@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Plus, Trash2, X } from "lucide-react";
+import { Plus, Sparkles, Trash2, X } from "lucide-react";
 import api from "../api";
 import type { QuestionForm } from "../types";
 
 const emptyQuestion = (): QuestionForm => ({
+  type: "mcq",
   prompt: "",
   options: ["", "", "", ""],
   correctAnswer: 0,
@@ -44,6 +45,40 @@ export function ExamEditorPage() {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const [aiTopic, setAiTopic] = useState("");
+  const [aiDifficulty, setAiDifficulty] = useState<"easy" | "medium" | "hard">("medium");
+  const [aiCount, setAiCount] = useState(3);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiNote, setAiNote] = useState("");
+
+  const generateAIQuestions = async () => {
+    if (!aiTopic.trim()) return;
+    setAiBusy(true);
+    setAiNote("");
+    try {
+      const res = await api.post("/ai/generate-questions", {
+        topic: aiTopic,
+        difficulty: aiDifficulty,
+        count: aiCount,
+      });
+      const generated: QuestionForm[] = res.data.questions || [];
+      setQuestions((prev) => [
+        ...prev.filter((q) => q.prompt.trim().length > 0),
+        ...generated,
+      ]);
+      setAiNote(
+        `Added ${generated.length} question(s) via ${
+          res.data.source === "gemini" ? "Gemini AI" : "built-in template generator"
+        }.${res.data.note ? ` ${res.data.note}` : ""}`
+      );
+      setAiTopic("");
+    } catch (err: any) {
+      setAiNote(err.response?.data?.message || "Unable to generate questions");
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
   useEffect(() => {
     if (!id) return;
     api
@@ -66,9 +101,10 @@ export function ExamEditorPage() {
         setQuestions(
           e.questions?.length
             ? e.questions.map((q: any) => ({
+                type: q.type || "mcq",
                 prompt: q.prompt,
-                options: q.options,
-                correctAnswer: q.correctAnswer,
+                options: q.options || [],
+                correctAnswer: q.correctAnswer ?? 0,
                 marks: q.marks,
                 explanation: q.explanation || "",
               }))
@@ -124,9 +160,10 @@ export function ExamEditorPage() {
       startsAt: startsAt ? new Date(startsAt).toISOString() : null,
       endsAt: endsAt ? new Date(endsAt).toISOString() : null,
       questions: questions.map((q) => ({
+        type: q.type || "mcq",
         prompt: q.prompt,
-        options: q.options,
-        correctAnswer: q.correctAnswer,
+        options: q.type === "descriptive" ? [] : q.options,
+        correctAnswer: q.type === "descriptive" ? 0 : q.correctAnswer,
         marks: Number(q.marks || 1),
         explanation: q.explanation || "",
       })),
@@ -295,10 +332,74 @@ export function ExamEditorPage() {
         </div>
       </div>
 
+      {/* AI Question Generator Panel */}
+      <div className="mt-4 rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50 to-violet-50 p-5 shadow-soft">
+        <h2 className="flex items-center gap-2 text-base font-extrabold text-indigo-900">
+          <Sparkles size={18} className="text-indigo-600" /> AI Question Generator
+        </h2>
+        <p className="mt-1 text-xs text-indigo-700">
+          Enter any topic to auto-generate MCQs with explanations directly into this exam.
+        </p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_130px_90px_auto]">
+          <input
+            value={aiTopic}
+            onChange={(e) => setAiTopic(e.target.value)}
+            placeholder="e.g., React Hooks, SQL Joins, TCP/IP…"
+            className="rounded-xl border border-indigo-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500"
+          />
+          <select
+            value={aiDifficulty}
+            onChange={(e) => setAiDifficulty(e.target.value as any)}
+            className="rounded-xl border border-indigo-200 bg-white px-3 py-2.5 text-xs font-bold"
+          >
+            <option value="easy">Easy</option>
+            <option value="medium">Medium</option>
+            <option value="hard">Hard</option>
+          </select>
+          <input
+            type="number"
+            min={1}
+            max={10}
+            value={aiCount}
+            onChange={(e) => setAiCount(+e.target.value)}
+            className="rounded-xl border border-indigo-200 bg-white px-3 py-2.5 text-center text-sm font-bold"
+          />
+          <button
+            type="button"
+            disabled={aiBusy || !aiTopic.trim()}
+            onClick={generateAIQuestions}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+          >
+            <Sparkles size={14} /> {aiBusy ? "Generating…" : "Generate"}
+          </button>
+        </div>
+        {aiNote && <p className="mt-2 text-xs font-semibold text-indigo-800">{aiNote}</p>}
+      </div>
+
       {questions.map((q, qIdx) => (
         <div key={qIdx} className="mt-4 rounded-2xl bg-white p-6 shadow-soft">
-          <div className="mb-4 flex items-center justify-between">
-            <b className="text-base">Question {qIdx + 1}</b>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-3">
+              <b className="text-base">Question {qIdx + 1}</b>
+              <select
+                value={q.type || "mcq"}
+                onChange={(e) =>
+                  updateQuestion(qIdx, {
+                    type: e.target.value as "mcq" | "descriptive",
+                    options:
+                      e.target.value === "descriptive"
+                        ? []
+                        : q.options.length >= 2
+                        ? q.options
+                        : ["", "", "", ""],
+                  })
+                }
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-bold text-slate-700"
+              >
+                <option value="mcq">Multiple Choice (MCQ)</option>
+                <option value="descriptive">Descriptive (Manual Grade)</option>
+              </select>
+            </div>
             <div className="flex items-center gap-3">
               <label className="text-xs font-bold text-slate-500">
                 Marks
@@ -333,60 +434,71 @@ export function ExamEditorPage() {
             onChange={(e) => updateQuestion(qIdx, { prompt: e.target.value })}
           />
 
-          <div className="mt-4 grid gap-3 md:grid-cols-2">
-            {q.options.map((opt, oIdx) => (
-              <div
-                key={oIdx}
-                className={`rounded-xl border p-3 ${
-                  q.correctAnswer === oIdx ? "border-emerald-400 bg-emerald-50/40" : "border-slate-200"
-                }`}
-              >
-                <div className="mb-1 flex items-center justify-between text-xs font-bold text-slate-500">
-                  <label className="inline-flex cursor-pointer items-center gap-2">
+          {q.type === "descriptive" ? (
+            <div className="mt-3 rounded-xl bg-slate-50 px-4 py-3 text-xs text-slate-500">
+              Students will see a text area to type their answer. You can grade it in the{" "}
+              <b>Grading Queue</b> after submission.
+            </div>
+          ) : (
+            <>
+              <div className="mt-4 grid gap-3 md:grid-cols-2">
+                {q.options.map((opt, oIdx) => (
+                  <div
+                    key={oIdx}
+                    className={`rounded-xl border p-3 ${
+                      q.correctAnswer === oIdx
+                        ? "border-emerald-400 bg-emerald-50/40"
+                        : "border-slate-200"
+                    }`}
+                  >
+                    <div className="mb-1 flex items-center justify-between text-xs font-bold text-slate-500">
+                      <label className="inline-flex cursor-pointer items-center gap-2">
+                        <input
+                          type="radio"
+                          name={`correct-${qIdx}`}
+                          checked={q.correctAnswer === oIdx}
+                          onChange={() => updateQuestion(qIdx, { correctAnswer: oIdx })}
+                        />
+                        Option {String.fromCharCode(65 + oIdx)}{" "}
+                        {q.correctAnswer === oIdx && (
+                          <span className="text-emerald-600">(Correct)</span>
+                        )}
+                      </label>
+                      {q.options.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => removeOption(qIdx, oIdx)}
+                          className="text-slate-400 hover:text-rose-500"
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </div>
                     <input
-                      type="radio"
-                      name={`correct-${qIdx}`}
-                      checked={q.correctAnswer === oIdx}
-                      onChange={() => updateQuestion(qIdx, { correctAnswer: oIdx })}
+                      required
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                      placeholder={`Enter option ${String.fromCharCode(65 + oIdx)}`}
+                      value={opt}
+                      onChange={(e) =>
+                        updateQuestion(qIdx, {
+                          options: q.options.map((v, k) => (k === oIdx ? e.target.value : v)),
+                        })
+                      }
                     />
-                    Option {String.fromCharCode(65 + oIdx)}{" "}
-                    {q.correctAnswer === oIdx && (
-                      <span className="text-emerald-600">(Correct)</span>
-                    )}
-                  </label>
-                  {q.options.length > 2 && (
-                    <button
-                      type="button"
-                      onClick={() => removeOption(qIdx, oIdx)}
-                      className="text-slate-400 hover:text-rose-500"
-                    >
-                      <X size={14} />
-                    </button>
-                  )}
-                </div>
-                <input
-                  required
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
-                  placeholder={`Enter option ${String.fromCharCode(65 + oIdx)}`}
-                  value={opt}
-                  onChange={(e) =>
-                    updateQuestion(qIdx, {
-                      options: q.options.map((v, k) => (k === oIdx ? e.target.value : v)),
-                    })
-                  }
-                />
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
 
-          {q.options.length < 6 && (
-            <button
-              type="button"
-              onClick={() => addOption(qIdx)}
-              className="mt-3 inline-flex items-center gap-1 rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-200"
-            >
-              <Plus size={13} /> Add option
-            </button>
+              {q.options.length < 6 && (
+                <button
+                  type="button"
+                  onClick={() => addOption(qIdx)}
+                  className="mt-3 inline-flex items-center gap-1 rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-200"
+                >
+                  <Plus size={13} /> Add option
+                </button>
+              )}
+            </>
           )}
 
           <label className="mt-4 block text-xs font-bold text-slate-500">
