@@ -1,20 +1,81 @@
-import "dotenv/config";import express from "express";import cors from "cors";import helmet from "helmet";import morgan from "morgan";import mongoose from "mongoose";import bcrypt from "bcryptjs";import jwt from "jsonwebtoken";import {User,Exam,Attempt} from "./models.js";
-const app=express();app.use(helmet());app.use(cors({origin:process.env.CLIENT_URL||"http://localhost:5173"}));app.use(express.json({limit:"1mb"}));app.use(morgan("dev"));
-const asyncRoute=(fn:any)=>(req:any,res:any,next:any)=>Promise.resolve(fn(req,res,next)).catch(next);
-const auth=asyncRoute(async(req:any,res:any,next:any)=>{const token=req.headers.authorization?.replace("Bearer ","");if(!token)return res.status(401).json({message:"Login required"});try{const d:any=jwt.verify(token,process.env.JWT_SECRET!);const u:any=await User.findById(d.id);if(!u)return res.status(401).json({message:"User not found"});req.user=u;next()}catch{return res.status(401).json({message:"Invalid token"})}});
-const admin=(req:any,res:any,next:any)=>req.user?.role==="admin"?next():res.status(403).json({message:"Admin access required"});
-const tokenFor=(u:any)=>jwt.sign({id:u.id},process.env.JWT_SECRET!,{expiresIn:"7d"});
-app.get("/api/health",(_q,res)=>res.json({status:"ok",name:"ExamGuard API"}));
-app.post("/api/auth/register",asyncRoute(async(req,res)=>{const {name,email,password}=req.body;if(!name||!/^\S+@\S+\.\S+$/.test(email||"")||!password||password.length<8)return res.status(400).json({message:"Enter name, valid email and password (8+ chars)"});if(await User.exists({email}))return res.status(409).json({message:"Email already registered"});const u:any=await User.create({name,email,password:await bcrypt.hash(password,12)});res.status(201).json({token:tokenFor(u),user:{id:u.id,name:u.name,email:u.email,role:u.role}})}));
-app.post("/api/auth/login",asyncRoute(async(req,res)=>{const u:any=await User.findOne({email:String(req.body.email||"").toLowerCase()}).select("+password");if(!u||!await bcrypt.compare(req.body.password||"",u.password))return res.status(401).json({message:"Incorrect email or password"});res.json({token:tokenFor(u),user:{id:u.id,name:u.name,email:u.email,role:u.role}})}));
-app.get("/api/auth/me",auth,(req:any,res)=>res.json({user:{id:req.user.id,name:req.user.name,email:req.user.email,role:req.user.role}}));
-app.get("/api/dashboard/stats",auth,asyncRoute(async(req:any,res)=>{if(req.user.role==="admin"){const [students,exams,attempts,avg]=await Promise.all([User.countDocuments({role:"student"}),Exam.countDocuments(),Attempt.countDocuments(),Attempt.aggregate([{$group:{_id:null,v:{$avg:"$percentage"}}}])]);return res.json({stats:{students,exams,attempts,average:Math.round(avg[0]?.v||0)}})}const [available,attempts]=await Promise.all([Exam.countDocuments({status:"published"}),Attempt.countDocuments({student:req.user.id})]);res.json({stats:{available,attempts}})}));
-app.get("/api/exams",auth,asyncRoute(async(req:any,res)=>{const filter=req.user.role==="admin"?{}:{status:"published"};const exams=await Exam.find(filter).select(req.user.role==="admin"?{}:"-questions.correctAnswer").sort({createdAt:-1});res.json({exams})}));
-app.post("/api/exams",auth,admin,asyncRoute(async(req:any,res)=>{const {title,description,subject,durationMinutes,questions=[]}=req.body;if(!title||!subject||!Number.isInteger(durationMinutes)||durationMinutes<1||!Array.isArray(questions))return res.status(400).json({message:"Invalid exam details"});for(const q of questions)if(!q.prompt||!Array.isArray(q.options)||q.options.length<2||q.correctAnswer<0||q.correctAnswer>=q.options.length)return res.status(400).json({message:"Check every question and correct option"});const totalMarks=questions.reduce((s:number,q:any)=>s+Number(q.marks||1),0);const exam=await Exam.create({title,description,subject,durationMinutes,questions,totalMarks,createdBy:req.user.id});res.status(201).json({exam})}));
-app.get("/api/exams/:id",auth,asyncRoute(async(req:any,res)=>{const exam:any=await Exam.findById(req.params.id);if(!exam||req.user.role!=="admin"&&exam.status!=="published")return res.status(404).json({message:"Exam not found"});const obj=exam.toObject();if(req.user.role!=="admin")obj.questions=obj.questions.map((q:any)=>{const {correctAnswer,...safe}=q;return safe});res.json({exam:obj})}));
-app.patch("/api/exams/:id/publish",auth,admin,asyncRoute(async(req,res)=>{const e:any=await Exam.findById(req.params.id);if(!e)return res.status(404).json({message:"Exam not found"});if(!e.questions.length)return res.status(400).json({message:"Add questions before publishing"});e.status=e.status==="published"?"draft":"published";await e.save();res.json({exam:e})}));
-app.post("/api/exams/:id/attempts",auth,asyncRoute(async(req:any,res)=>{if(req.user.role!=="student")return res.status(403).json({message:"Student account required"});const e:any=await Exam.findOne({_id:req.params.id,status:"published"});if(!e)return res.status(404).json({message:"Exam not found"});if(await Attempt.exists({exam:e.id,student:req.user.id}))return res.status(409).json({message:"Attempt already submitted"});const started=new Date(req.body.startedAt||Date.now());if(Date.now()>started.getTime()+e.durationMinutes*60000+30000)return res.status(400).json({message:"Time expired"});let score=0;const submitted=Array.isArray(req.body.answers)?req.body.answers:[];const answers=e.questions.map((q:any)=>{const a=submitted.find((x:any)=>String(x.questionId)===String(q._id));const selected=Number.isInteger(a?.selectedAnswer)?a.selectedAnswer:-1;const correct=selected===q.correctAnswer;const marks=correct?q.marks:0;score+=marks;return {questionId:q._id,selectedAnswer:selected,isCorrect:correct,marksAwarded:marks}});const totalMarks=e.questions.reduce((s:number,q:any)=>s+q.marks,0);const attempt=await Attempt.create({exam:e.id,student:req.user.id,answers,score,totalMarks,percentage:totalMarks?Math.round(score/totalMarks*100):0,startedAt:started});res.status(201).json({attempt})}));
-app.get("/api/attempts/mine",auth,asyncRoute(async(req:any,res)=>{const attempts=await Attempt.find({student:req.user.id}).populate("exam","title subject").sort({submittedAt:-1});res.json({attempts})}));
-app.get("/api/attempts",auth,admin,asyncRoute(async(_req,res)=>{const attempts=await Attempt.find().populate("exam","title subject").populate("student","name email").sort({submittedAt:-1}).limit(200);res.json({attempts})}));
-app.use((err:any,_req:any,res:any,_next:any)=>{console.error(err);res.status(500).json({message:"Internal server error"})});
-const port=Number(process.env.PORT||5000);mongoose.connect(process.env.MONGODB_URI||"").then(()=>app.listen(port,()=>console.log(`ExamGuard API on ${port}`))).catch(e=>{console.error("MongoDB connection failed",e);process.exit(1)});
+import "dotenv/config";
+import express from "express";
+import cors from "cors";
+import helmet from "helmet";
+import morgan from "morgan";
+import mongoose from "mongoose";
+import rateLimit from "express-rate-limit";
+import authRoutes from "./routes/auth.js";
+import dashboardRoutes from "./routes/dashboard.js";
+import examRoutes from "./routes/exams.js";
+import attemptRoutes from "./routes/attempts.js";
+
+const app = express();
+
+app.use(helmet());
+app.use(
+  cors({
+    origin: process.env.CLIENT_URL || "http://localhost:5173",
+    credentials: true,
+  })
+);
+app.use(express.json({ limit: "2mb" }));
+app.use(morgan("dev"));
+
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 400,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many requests, please try again later." },
+});
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many authentication attempts, try again in 15 minutes." },
+});
+
+app.use("/api", apiLimiter);
+app.use("/api/auth/login", authLimiter);
+app.use("/api/auth/register", authLimiter);
+
+app.get("/api/health", (_req, res) => {
+  res.json({ status: "ok", name: "ExamGuard API", version: "2.0.0" });
+});
+
+app.use("/api/auth", authRoutes);
+app.use("/api/dashboard", dashboardRoutes);
+app.use("/api/exams", examRoutes);
+app.use("/api/attempts", attemptRoutes);
+
+app.use((_req, res) => {
+  res.status(404).json({ message: "API endpoint not found" });
+});
+
+app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error(err);
+  if (err?.code === 11000) {
+    res.status(409).json({ message: "Duplicate record conflict" });
+    return;
+  }
+  res.status(err?.status || 500).json({ message: err?.message || "Internal server error" });
+});
+
+const port = Number(process.env.PORT || 5000);
+if (!process.env.JWT_SECRET) {
+  console.error("JWT_SECRET environment variable is required");
+  process.exit(1);
+}
+
+mongoose
+  .connect(process.env.MONGODB_URI || "")
+  .then(() => {
+    app.listen(port, () => console.log(`ExamGuard API v2 listening on port ${port}`));
+  })
+  .catch((err) => {
+    console.error("MongoDB connection failed:", err);
+    process.exit(1);
+  });
